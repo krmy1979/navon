@@ -1,7 +1,7 @@
 /* נבון – שומר את מעטפת האפליקציה כדי שתיפתח מהר וגם בלי קליטה.
    קודם מנסים רשת (כדי לקבל עדכונים), ורק אם אין – מהמטמון. קריאות למנועים לא עוברות כאן. */
-const CACHE = 'navon-shell-v1';
-const SHELL = ['./', 'index.html', 'css/style.css', 'js/engines.js', 'js/voice.js', 'js/app.js',
+const CACHE = 'navon-shell-v2';
+const SHELL = ['./', 'index.html', 'css/style.css', 'js/engines.js', 'js/voice.js', 'js/actions.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

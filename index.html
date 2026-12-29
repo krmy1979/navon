@@ -45,6 +45,11 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-car" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 16h14M6.5 16v2m11-2v2M4 16v-3.5l1.8-5A2 2 0 0 1 7.7 6h8.6a2 2 0 0 1 1.9 1.5l1.8 5V16M4.5 12h15"/></symbol>
     <symbol id="i-speaker" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 10v4h3l5 4V6l-5 4H4Zm12-1a4 4 0 0 1 0 6m2.5-9a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2 2A15 15 0 0 1 4.5 6a2 2 0 0 1 2-2Z"/></symbol>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-4 3v-3H6a2 2 0 0 1-2-2V6Z"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Zm0 .5 8 5.5 8-5.5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16Zm4 4.5a2.2 2.2 0 0 0 4 0"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm-1 5h16M8 4v4m8-4v4"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 7h14M10 7V5h4v2m-7 0 1 12h8l1-12"/></symbol>
   </svg>
 
@@ -76,6 +81,7 @@
     <div class="sheet-head">
       <nav class="tabs" role="tablist">
         <button class="tab is-on" role="tab" data-tab="memory">זיכרון</button>
+        <button class="tab" role="tab" data-tab="contacts">אנשי קשר</button>
         <button class="tab" role="tab" data-tab="settings">הגדרות</button>
       </nav>
       <button class="icon-btn" id="btnCloseSheet" aria-label="סגור"><svg><use href="#i-close"/></svg></button>
@@ -92,7 +98,29 @@
         <strong>הזיכרון עדיין ריק</strong>
         <span>אמור לנבון "תזכור ש…" או הוסף כאן בעצמך.</span>
       </div>
+      <div class="pair">
+        <button class="btn quiet" id="btnExport">שמור גיבוי</button>
+        <button class="btn quiet" id="btnImport">שחזר מגיבוי</button>
+        <input type="file" id="importFile" accept="application/json,.json" hidden>
+      </div>
+      <p class="result" id="backupResult" role="status"></p>
       <button class="btn quiet danger" id="btnNewChat">התחל שיחה חדשה</button>
+    </section>
+
+    <section class="panel" id="panel-contacts" hidden>
+      <p class="lead">האנשים שנבון יכול לחייג או לכתוב אליהם. אפליקציה כזו לא יכולה לקרוא את אנשי הקשר של האייפון, לכן מוסיפים כאן את החשובים.</p>
+      <form class="stack" id="contactForm">
+        <input id="cName" dir="auto" placeholder="שם, למשל: אמא" aria-label="שם" required>
+        <input id="cPhone" type="tel" dir="ltr" inputmode="tel" placeholder="טלפון" aria-label="טלפון">
+        <input id="cEmail" type="email" dir="ltr" placeholder="אימייל (לא חובה)" aria-label="אימייל">
+        <p class="result bad" id="contactError" role="alert"></p>
+        <button class="btn" type="submit">הוסף איש קשר</button>
+      </form>
+      <ul class="mem-list" id="contactList"></ul>
+      <div class="empty" id="contactEmpty">
+        <strong>עדיין אין אנשי קשר</strong>
+        <span>אחרי שתוסיף, אפשר לומר "תתקשר לאמא".</span>
+      </div>
     </section>
 
     <section class="panel" id="panel-settings" hidden>
@@ -126,13 +154,21 @@
       <button class="btn" id="btnTest">בדוק חיבור</button>
       <p class="result" id="testResult" role="status"></p>
 
+      <fieldset class="field">
+        <legend>לאן נכנסות תזכורות ופגישות</legend>
+        <div class="seg two" id="calendarSeg">
+          <button type="button" data-calendar="apple">היומן של האייפון</button>
+          <button type="button" data-calendar="google"><bdi>Google Calendar</bdi></button>
+        </div>
+      </fieldset>
+
       <label class="switch">
         <input type="checkbox" id="setSpeak">
         <span class="track"></span>
         <span>הקרא את התשובות בקול</span>
       </label>
 
-      <p class="note">המפתח נשמר רק באייפון הזה ולא בקוד האפליקציה. כל עוד המנוע חיצוני, אל תשתף עם נבון סיסמאות או פרטי בנק.</p>
+      <p class="note">המפתח נשמר רק באייפון הזה ולא בקוד האפליקציה. כל עוד המנוע חיצוני, אל תשתף עם נבון סיסמאות או פרטי בנק. אנשי הקשר שתוסיף נשלחים למנוע כדי שנבון יכיר אותם.</p>
     </section>
   </aside>
 
@@ -144,11 +180,13 @@
       <svg class="drive-mark"><use href="#mark"/></svg>
     </button>
     <p class="drive-text" id="driveText" dir="auto"></p>
+    <button class="btn drive-action" id="driveAction" hidden></button>
     <p class="drive-note">ידיים על ההגה. הקשה אחת מתחילה, נבון עונה בקול.</p>
   </div>
 
   <script src="js/engines.js"></script>
   <script src="js/voice.js"></script>
+  <script src="js/actions.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

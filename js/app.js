@@ -1,15 +1,17 @@
-/* נבון לאייפון – לוגיקת האפליקציה: מצב, שיחה, זיכרון, הגדרות ומצב נהיגה. */
+/* נבון לאייפון – לוגיקת האפליקציה: מצב, שיחה, פעולות, זיכרון, אנשי קשר, הגדרות ומצב נהיגה. */
 (function () {
   'use strict';
 
   const Engines = window.NavonEngines;
   const Voice = window.NavonVoice;
+  const Actions = window.NavonActions;
   const $ = id => document.getElementById(id);
   const STORE = 'navon.v1';
   const CONTEXT_MESSAGES = 24;
 
   /* ---------- מצב שמור באייפון ---------- */
-  const defaults = { name: 'רונן', engine: 'gemini', keys: {}, models: {}, modelLists: {}, speak: false, memory: [], chat: [] };
+  const defaults = { name: 'רונן', engine: 'gemini', keys: {}, models: {}, modelLists: {}, speak: false,
+    calendar: 'apple', memory: [], contacts: [], chat: [] };
   let state = load();
   let busy = false;
   let driveOn = false;
@@ -25,26 +27,45 @@
   }
   const engine = () => Engines.byId[state.engine] || Engines.list[0];
   const key = () => (state.keys[state.engine] || '').trim();
+  const uid = () => Date.now() + '-' + Math.random().toString(36).slice(2, 7);
 
   /* ---------- ההנחיות של נבון ---------- */
   function systemPrompt() {
     const now = new Date();
+    const p = n => String(n).padStart(2, '0');
+    const iso = now.getFullYear() + '-' + p(now.getMonth() + 1) + '-' + p(now.getDate()) + 'T' + p(now.getHours()) + ':' + p(now.getMinutes());
     const date = now.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const time = now.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
     const mem = state.memory.length ? state.memory.map(m => '- ' + m.text).join('\n') : '(עדיין ריק)';
+    const contacts = state.contacts.length
+      ? state.contacts.map(c => '- ' + c.name + (c.phone ? ', טלפון ' + c.phone : '') + (c.email ? ', אימייל ' + c.email : '')).join('\n')
+      : '(עדיין אין)';
     return [
       'אתה נבון, עוזר אישי בעברית של ' + (state.name || 'המשתמש') + '. אתה פועל מתוך האייפון שלו.',
       'ענה בעברית פשוטה, חמה וקצרה. הוא שומע אותך לעתים קרובות בקול, לכן העדף משפטים קצרים ובלי טבלאות.',
-      'אם אינך יודע משהו או שאינך בטוח, אמור זאת. אל תמציא עובדות, מספרים או שעות.',
-      'אין לך כרגע גישה לדואר, ליומן, לטלפון או לאינטרנט. אם מבקשים פעולה כזו, אמור שעוד לא חיברו לך אותה והצע מה כן אפשר לעשות עכשיו.',
-      'היום ' + date + ', השעה ' + time + '.',
+      'אם אינך יודע משהו או שאינך בטוח, אמור זאת. אל תמציא עובדות, מספרים, שעות או מספרי טלפון.',
+      'היום ' + date + '. התאריך והשעה עכשיו: ' + iso + '.',
       '',
-      'זיכרון: אלה הדברים שאתה זוכר עליו:',
+      'זיכרון – הדברים שאתה זוכר עליו:',
       mem,
+      'כשהוא מבקש שתזכור משהו, או מספר עובדה קבועה וחשובה על עצמו, הוסף בסוף התשובה שורה נפרדת: [[זכור: העובדה במשפט קצר אחד]]',
+      'אל תשמור כך סיסמאות, מספרי כרטיס אשראי, פרטי חשבון בנק או מספרי זהות.',
       '',
-      'כשהוא מבקש שתזכור משהו, או מספר עובדה קבועה וחשובה על עצמו, הוסף בסוף התשובה שורה נפרדת בדיוק בתבנית:',
-      '[[זכור: העובדה במשפט קצר אחד]]',
-      'אל תשמור כך סיסמאות, מספרי כרטיס אשראי, פרטי חשבון בנק או מספרי זהות. אל תזכיר את התבנית עצמה בתשובה.'
+      'אנשי הקשר שלו:',
+      contacts,
+      '',
+      'פעולות – אינך מבצע דבר בעצמך. אתה מכין פעולה, והוא מאשר אותה בהקשה. כדי להכין פעולה הוסף בסוף התשובה שורה נפרדת בתבנית [[פעולה:{...}]] עם JSON תקין בשורה אחת:',
+      '[[פעולה:{"type":"call","name":"אמא","number":"0501234567"}]]',
+      '[[פעולה:{"type":"whatsapp","name":"דני","number":"0501234567","text":"נוסח ההודעה"}]]',
+      '[[פעולה:{"type":"sms","name":"דני","number":"0501234567","text":"נוסח ההודעה"}]]',
+      '[[פעולה:{"type":"email","name":"המורה","to":"a@b.com","subject":"נושא","text":"גוף ההודעה"}]]',
+      '[[פעולה:{"type":"reminder","title":"לקנות חלב","start":"2027-01-01T18:00"}]]',
+      '[[פעולה:{"type":"event","title":"אספת הורים","start":"2027-01-01T19:00","end":"2027-01-01T20:00","location":"בית הספר"}]]',
+      'כללים לפעולות:',
+      '- הכן פעולה רק כשהוא מבקש לחייג, לשלוח, להזכיר או לקבוע. לא מיוזמתך.',
+      '- מספר טלפון וכתובת אימייל לוקחים רק מרשימת אנשי הקשר או ממה שהוא אמר בשיחה. לחיוג בלי מספר ידוע: אל תכין פעולה, בקש את המספר או הצע להוסיף את האיש לאנשי הקשר. בהודעה או באימייל בלי נמען ידוע אפשר להשאיר את number או to ריק, והוא יבחר נמען בעצמו.',
+      '- start ו-end בשעון מקומי בתבנית YYYY-MM-DDTHH:MM, מחושבים מהתאריך של עכשיו. אם לא אמר מתי, שאל לפני שאתה מכין תזכורת או אירוע.',
+      '- בתשובה עצמה אמור במשפט קצר מה הכנת, למשל "הכנתי הודעה לדני, הקש לאישור". אל תזכיר את התבניות ואל תאמר שהפעולה כבר בוצעה.',
+      '- אינך יכול לקרוא דואר, יומן או הודעות. אם מבקשים זאת, אמור שעוד לא חיברו לך את זה.'
     ].join('\n');
   }
 
@@ -61,11 +82,10 @@
   function helloView() {
     const el = document.createElement('section');
     el.className = 'hello';
-    const hasKey = !!key();
     el.innerHTML =
       '<svg class="hello-mark" aria-hidden="true"><use href="#mark"/></svg>' +
-      '<h1>שלום, ' + esc(state.name || 'רונן') + '</h1>';
-    if (!hasKey) {
+      '<h1>שלום' + (state.name ? ', ' + esc(state.name) : '') + '</h1>';
+    if (!key()) {
       const e = engine();
       const box = document.createElement('div');
       box.className = 'setup';
@@ -85,7 +105,7 @@
     el.appendChild(p);
     const list = document.createElement('div');
     list.className = 'starters';
-    ['תזכור שביום חמישי בערב יש לי אספת הורים', 'עזור לי לנסח הודעה קצרה ומנומסת למורה', 'תסביר לי בפשטות מה ההבדל בין ריבית לריבית דריבית']
+    ['תזכיר לי מחר בשמונה בבוקר להתקשר לקופת החולים', 'נסח הודעת וואטסאפ קצרה ומנומסת למורה', 'תזכור שביום חמישי בערב יש לי אספת הורים']
       .forEach(t => {
         const b = document.createElement('button');
         b.className = 'starter'; b.textContent = t;
@@ -106,6 +126,7 @@
     el.innerHTML = '<svg class="dot" aria-hidden="true"><use href="#mark"/></svg><div class="body" dir="auto"></div>';
     const body = el.querySelector('.body');
     body.innerHTML = markdown(m.text);
+    (m.actions || []).forEach(a => body.appendChild(actionView(a)));
     const tools = document.createElement('div');
     tools.className = 'msg-tools';
     (m.saved || []).forEach(() => {
@@ -129,6 +150,31 @@
     return el;
   }
 
+  function actionView(a) {
+    const d = Actions.describe(a);
+    const card = document.createElement('div');
+    card.className = 'action' + (a.done ? ' is-done' : '');
+    card.innerHTML = '<svg aria-hidden="true"><use href="#' + d.icon + '"/></svg><div class="action-title" dir="auto"></div>';
+    card.querySelector('.action-title').textContent = d.title;
+    if (d.detail) {
+      const det = document.createElement('div');
+      det.className = 'action-detail'; det.dir = d.ltrDetail ? 'ltr' : 'auto';
+      if (d.ltrDetail) det.style.textAlign = 'end';
+      det.textContent = d.detail;
+      card.appendChild(det);
+    }
+    const b = document.createElement('button');
+    b.className = 'btn'; b.textContent = a.done ? d.cta + ' שוב' : d.cta;
+    b.onclick = () => runAction(a, card, b, d);
+    card.appendChild(b);
+    return card;
+  }
+  function runAction(a, card, btn, d) {
+    Actions.run(a, state.calendar);
+    a.done = true; save();
+    if (card) { card.classList.add('is-done'); btn.textContent = d.cta + ' שוב'; }
+  }
+
   function typingView() {
     const el = document.createElement('article');
     el.className = 'msg bot'; el.id = 'typing';
@@ -148,8 +194,7 @@
   }
   function markdown(text) {
     const out = [];
-    const blocks = String(text).split(/```/);
-    blocks.forEach((block, i) => {
+    String(text).split(/```/).forEach((block, i) => {
       if (i % 2) { out.push('<pre><code>' + esc(block.replace(/^[a-zA-Z0-9]*\n/, '')) + '</code></pre>'); return; }
       let list = null;
       const close = () => { if (list) { out.push('</' + list + '>'); list = null; } };
@@ -194,7 +239,7 @@
       state.chat.push({ role: 'user', text });
       save();
     }
-    input.value = ''; fit(); syncSend();
+    input.value = ''; fit();
     render();
     busy = true; syncSend();
     thread.appendChild(typingView()); scrollDown();
@@ -205,8 +250,9 @@
       const model = await ensureModel();
       const history = state.chat.filter(m => !m.error).slice(-CONTEXT_MESSAGES).map(m => ({ role: m.role, text: m.text }));
       const raw = await engine().chat({ key: key(), model, system: systemPrompt(), messages: history });
-      const parsed = takeMemories(raw);
-      reply = { role: 'bot', text: parsed.text || 'שמרתי.', saved: parsed.saved };
+      const acts = Actions.parse(raw);
+      const mems = takeMemories(acts.text);
+      reply = { role: 'bot', text: mems.text || (acts.actions.length ? 'הכנתי. הקש לאישור.' : 'שמרתי.'), saved: mems.saved, actions: acts.actions };
     } catch (err) {
       reply = { role: 'bot', text: (err && err.message) || 'משהו השתבש. נסה שוב.', error: true };
     }
@@ -216,9 +262,15 @@
     render(); scrollDown(); syncSend();
     if (reply.saved && reply.saved.length) renderMemory();
 
+    const pending = (reply.actions || [])[0];
     if (driveOn) {
       setDrive('speaking', reply.text);
-      Voice.speak(reply.text, () => { if (driveOn) { setDrive('idle'); if (Voice.mode(engine().canTranscribe) === 'browser' && !reply.error) listen(); } });
+      showDriveAction(pending);
+      Voice.speak(reply.text, () => {
+        if (!driveOn) return;
+        setDrive('idle', pending ? reply.text : undefined);
+        if (!pending && !reply.error && Voice.mode(engine().canTranscribe) === 'browser') listen();
+      });
     } else if (state.speak && !reply.error) {
       Voice.speak(reply.text);
     }
@@ -244,25 +296,101 @@
   function addMemory(text) {
     text = String(text || '').trim();
     if (!text || state.memory.some(m => m.text === text)) return false;
-    state.memory.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), text });
+    state.memory.push({ id: uid(), text });
     save();
     return true;
+  }
+  function row(text, sub, label, onDelete) {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    span.dir = 'auto'; span.textContent = text;
+    if (sub) { const s = document.createElement('small'); s.textContent = sub; span.appendChild(s); }
+    const del = document.createElement('button');
+    del.className = 'icon-btn'; del.setAttribute('aria-label', label);
+    del.innerHTML = '<svg><use href="#i-trash"/></svg>';
+    del.onclick = onDelete;
+    li.append(span, del);
+    return li;
   }
   function renderMemory() {
     const list = $('memList');
     list.innerHTML = '';
-    state.memory.forEach(m => {
-      const li = document.createElement('li');
-      const span = document.createElement('span');
-      span.dir = 'auto'; span.textContent = m.text;
-      const del = document.createElement('button');
-      del.className = 'icon-btn'; del.setAttribute('aria-label', 'מחק מהזיכרון');
-      del.innerHTML = '<svg><use href="#i-trash"/></svg>';
-      del.onclick = () => { state.memory = state.memory.filter(x => x.id !== m.id); save(); renderMemory(); };
-      li.append(span, del);
-      list.appendChild(li);
-    });
+    state.memory.forEach(m => list.appendChild(row(m.text, '', 'מחק מהזיכרון', () => {
+      state.memory = state.memory.filter(x => x.id !== m.id); save(); renderMemory();
+    })));
     $('memEmpty').hidden = state.memory.length > 0;
+  }
+
+  /* ---------- אנשי קשר ---------- */
+  function renderContacts() {
+    const list = $('contactList');
+    list.innerHTML = '';
+    state.contacts.forEach(c => list.appendChild(row(c.name, [c.phone, c.email].filter(Boolean).join(' · '), 'מחק את ' + c.name, () => {
+      state.contacts = state.contacts.filter(x => x.id !== c.id); save(); renderContacts();
+    })));
+    $('contactEmpty').hidden = state.contacts.length > 0;
+  }
+  function addContact(e) {
+    e.preventDefault();
+    const err = $('contactError');
+    const name = $('cName').value.trim();
+    const rawPhone = $('cPhone').value.trim();
+    const phone = Actions.phone(rawPhone);
+    const email = $('cEmail').value.trim();
+    err.textContent = '';
+    if (!name) { err.textContent = 'חסר שם.'; return; }
+    if (rawPhone && !phone) { err.textContent = 'מספר הטלפון לא נראה תקין. בדוק אותו ונסה שוב.'; return; }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = 'כתובת האימייל לא נראית תקינה.'; return; }
+    if (!phone && !email) { err.textContent = 'הוסף טלפון או אימייל.'; return; }
+    state.contacts.push({ id: uid(), name, phone, email });
+    save();
+    e.target.reset();
+    renderContacts();
+  }
+
+  /* ---------- גיבוי ---------- */
+  async function exportBackup() {
+    const out = $('backupResult');
+    const data = { app: 'navon', version: 1, savedAt: new Date().toISOString(), name: state.name, memory: state.memory, contacts: state.contacts };
+    const file = new File([JSON.stringify(data, null, 2)], 'navon-backup.json', { type: 'application/json' });
+    out.className = 'result';
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'גיבוי נבון' });
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file); a.download = file.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+      out.classList.add('ok'); out.textContent = 'הגיבוי מוכן. שמור אותו ב"קבצים". המפתח לא כלול בו.';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      out.classList.add('bad'); out.textContent = 'לא הצלחתי ליצור את הגיבוי. נסה שוב.';
+    }
+  }
+  async function importBackup(e) {
+    const out = $('backupResult');
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    out.className = 'result';
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.app !== 'navon' || !Array.isArray(data.memory)) throw new Error('format');
+      let added = 0;
+      data.memory.forEach(m => { if (m && addMemory(m.text)) added++; });
+      (data.contacts || []).forEach(c => {
+        if (c && c.name && !state.contacts.some(x => x.name === c.name && x.phone === (c.phone || ''))) {
+          state.contacts.push({ id: uid(), name: String(c.name), phone: Actions.phone(c.phone), email: String(c.email || '') });
+          added++;
+        }
+      });
+      save(); renderMemory();
+      out.classList.add('ok'); out.textContent = added ? 'שוחזרו ' + added + ' פריטים מהגיבוי.' : 'הכול כבר קיים. לא נוסף דבר.';
+    } catch (err) {
+      out.classList.add('bad'); out.textContent = 'זה לא קובץ גיבוי של נבון. בחר את הקובץ navon-backup.json.';
+    }
   }
 
   /* ---------- הגדרות ---------- */
@@ -271,6 +399,7 @@
     $('setName').value = state.name;
     $('setSpeak').checked = !!state.speak;
     document.querySelectorAll('#engineSeg button').forEach(b => b.classList.toggle('is-on', b.dataset.engine === e.id));
+    document.querySelectorAll('#calendarSeg button').forEach(b => b.classList.toggle('is-on', b.dataset.calendar === state.calendar));
     $('engineHint').textContent = e.hint;
     $('setKey').value = state.keys[e.id] || '';
     const link = $('keyLink');
@@ -334,6 +463,7 @@
   }
 
   /* ---------- תפריט ---------- */
+  const TABS = ['memory', 'contacts', 'settings'];
   function openSheet(tab) {
     $('scrim').hidden = false; $('sheet').hidden = false;
     showTab(tab || 'memory');
@@ -347,9 +477,10 @@
       const on = t.dataset.tab === tab;
       t.classList.toggle('is-on', on); t.setAttribute('aria-selected', on);
     });
-    $('panel-memory').hidden = tab !== 'memory';
-    $('panel-settings').hidden = tab !== 'settings';
-    if (tab === 'memory') renderMemory(); else renderSettings();
+    TABS.forEach(t => { $('panel-' + t).hidden = t !== tab; });
+    if (tab === 'memory') { renderMemory(); $('backupResult').textContent = ''; }
+    else if (tab === 'contacts') { renderContacts(); $('contactError').textContent = ''; }
+    else renderSettings();
   }
 
   /* ---------- קול ---------- */
@@ -363,6 +494,7 @@
     if (Voice.listening) { Voice.stop(); return; }
     if (!key()) { openSheet('settings'); return; }
     Voice.hush(); Voice.unlock();
+    showDriveAction(null);
     const mode = Voice.mode(engine().canTranscribe);
     const mic = $('btnMic');
     Voice.start(mode, {
@@ -402,10 +534,19 @@
     if (text !== undefined) $('driveText').textContent = text;
     else if (stateName === 'idle') $('driveText').textContent = '';
   }
+  function showDriveAction(a) {
+    const b = $('driveAction');
+    if (!a || !driveOn) { b.hidden = true; b.onclick = null; return; }
+    const d = Actions.describe(a);
+    b.textContent = d.cta + (a.type === 'call' ? ' אל ' + (a.name || a.number) : '');
+    b.hidden = false;
+    b.onclick = () => { Voice.hush(); runAction(a); b.hidden = true; setDrive('idle'); };
+  }
   async function openDrive() {
     if (!key()) { openSheet('settings'); return; }
     driveOn = true;
     $('drive').hidden = false;
+    showDriveAction(null);
     setDrive('idle', '');
     Voice.unlock();
     try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -414,6 +555,7 @@
     driveOn = false;
     Voice.stop(); Voice.hush();
     $('drive').hidden = true;
+    render();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
   }
   function driveTap() {
@@ -445,6 +587,10 @@
     e.preventDefault();
     if (addMemory($('memInput').value)) { $('memInput').value = ''; renderMemory(); }
   };
+  $('contactForm').onsubmit = addContact;
+  $('btnExport').onclick = exportBackup;
+  $('btnImport').onclick = () => $('importFile').click();
+  $('importFile').onchange = importBackup;
   $('btnNewChat').onclick = () => {
     if (!state.chat.length || confirm('להתחיל שיחה חדשה? השיחה הנוכחית תימחק, הזיכרון נשאר.')) {
       state.chat = []; save(); closeSheet();
@@ -454,6 +600,7 @@
   $('setName').onchange = e => { state.name = e.target.value.trim(); save(); input.placeholder = placeholder(); };
   $('setSpeak').onchange = e => { state.speak = e.target.checked; save(); if (state.speak) Voice.unlock(); };
   document.querySelectorAll('#engineSeg button').forEach(b => b.onclick = () => { state.engine = b.dataset.engine; save(); renderSettings(); });
+  document.querySelectorAll('#calendarSeg button').forEach(b => b.onclick = () => { state.calendar = b.dataset.calendar; save(); renderSettings(); });
   $('setKey').onchange = e => {
     const id = state.engine;
     state.keys[id] = e.target.value.trim();
