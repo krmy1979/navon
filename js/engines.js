@@ -63,17 +63,27 @@
       const pool = plain.length ? plain : models.filter(n => /flash/.test(n));
       return byVersionDesc(pool)[0] || models[0] || this.fallbackModel;
     },
-    async chat({ key, model, system, messages }) {
+    canSearchWeb: true,
+    /* web=true מוסיף לנבון חיפוש בגוגל דרך Gemini. אם המפתח או המודל לא מאפשרים חיפוש, עונים בלי אינטרנט ומסמנים זאת. */
+    async chat({ key, model, system, messages, web }) {
       const body = {
         systemInstruction: { parts: [{ text: system }] },
         contents: messages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] }))
       };
-      const data = await call(GEMINI + '/models/' + encodeURIComponent(model) + ':generateContent', {
+      const post = b => call(GEMINI + '/models/' + encodeURIComponent(model) + ':generateContent', {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(b)
       });
-      return geminiText(data);
+      if (!web) return { text: geminiText(await post(body)), sources: [] };
+      let data;
+      try {
+        data = await post(Object.assign({}, body, { tools: [{ google_search: {} }] }));
+      } catch (err) {
+        if (err.kind === 'network' || err.kind === 'key') throw err;
+        return { text: geminiText(await post(body)), sources: [], webFailed: err.kind || 'server' };
+      }
+      return { text: geminiText(data), sources: geminiSources(data) };
     },
     async transcribe({ key, model, blob }) {
       const body = {
@@ -97,6 +107,20 @@
     const text = parts.filter(p => !p.thought).map(p => p.text || '').join('').trim();
     if (!text) throw new EngineError('empty', 'המנוע החזיר תשובה ריקה. נסה לנסח אחרת.');
     return text;
+  }
+
+  /* המקורות שגוגל החזיר לחיפוש: כותרת האתר וקישור */
+  function geminiSources(data) {
+    const cand = data && data.candidates && data.candidates[0];
+    const chunks = (cand && cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
+    const seen = {}, out = [];
+    chunks.forEach(c => {
+      const w = c && c.web;
+      if (!w || !/^https:\/\//.test(w.uri || '') || seen[w.title || w.uri]) return;
+      seen[w.title || w.uri] = true;
+      out.push({ title: String(w.title || 'מקור').slice(0, 80), url: w.uri });
+    });
+    return out.slice(0, 5);
   }
 
   /* ---------- מנועים בפורמט OpenAI (Groq, OpenRouter, ובעתיד מודל מקומי) ---------- */

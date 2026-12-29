@@ -318,3 +318,8 @@ select { appearance: none; -webkit-appearance: none; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .thread { scroll-behavior: auto; }
 }
+
+/* מקורות מהאינטרנט מתחת לתשובה */
+.sources { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
+.sources > span { color: var(--muted); }
+.sources a { overflow-wrap: anywhere; min-height: 28px; }
