@@ -170,6 +170,13 @@
       <p class="hint" id="webHint">פועל במנוע Gemini. מה שאתה שואל נשלח לחיפוש בגוגל, לכן אל תכלול בשאלה פרטים רגישים.</p>
 
       <label class="switch">
+        <input type="checkbox" id="setFallback">
+        <span class="track"></span>
+        <span>מעבר אוטומטי: כשהמודל לא עונה, נבון מנסה מודל אחר</span>
+      </label>
+      <p class="hint">קודם מודלים אחרים באותו מנוע, ואחר כך מנועים אחרים ששמרת להם מפתח. התשובה מסומנת כשזה קורה.</p>
+
+      <label class="switch">
         <input type="checkbox" id="setSpeak">
         <span class="track"></span>
         <span>הקרא את התשובות בקול</span>
@@ -188,7 +195,7 @@
     </button>
     <p class="drive-text" id="driveText" dir="auto"></p>
     <button class="btn drive-action" id="driveAction" hidden></button>
-    <p class="drive-note">ידיים על ההגה. הקשה אחת מתחילה, נבון עונה בקול.</p>
+    <p class="drive-note">ידיים על ההגה. הקשה אחת מתחילה שיחה: נבון מקשיב, עונה בקול וחוזר להקשיב לבד, עד שיש שקט.</p>
   </div>
 
   <script src="js/engines.js"></script>

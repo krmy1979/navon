@@ -11,7 +11,7 @@
 
   /* ---------- מצב שמור באייפון ---------- */
   const defaults = { name: 'רונן', engine: 'gemini', keys: {}, models: {}, modelLists: {}, speak: false,
-    calendar: 'apple', web: true, memory: [], contacts: [], chat: [] };
+    calendar: 'apple', web: true, fallback: true, memory: [], contacts: [], chat: [] };
   let state = load();
   let busy = false;
   let driveOn = false;
@@ -143,6 +143,12 @@
       c.className = 'chip'; c.textContent = 'נשמר בזיכרון';
       tools.appendChild(c);
     });
+    if (m.via) {
+      const c = document.createElement('span');
+      c.className = 'chip';
+      c.textContent = 'המודל הרגיל לא ענה. ענה: ' + m.via;
+      tools.appendChild(c);
+    }
     if (m.webFailed) {
       const c = document.createElement('span');
       c.className = 'chip';
@@ -260,6 +266,39 @@
     return state.models[e.id];
   }
 
+  /* כשמודל לא עונה (מכסה, עומס, אין תשובה בזמן) נבון מנסה לבד: קודם מודלים אחרים באותו מנוע,
+     ואחר כך מנועים אחרים שיש להם מפתח שמור. מודל שנכשל נדחה לסוף התור לחמש דקות. */
+  const RETRY_KINDS = { quota: 1, model: 1, server: 1, timeout: 1, empty: 1 };
+  const cooling = {};
+  async function withFallback(run, needs) {
+    const e0 = engine(), k0 = key(), m0 = await ensureModel();
+    let plan = [[e0, k0, m0]];
+    if (state.fallback !== false) {
+      Engines.alternates(e0, state.modelLists[e0.id], m0).forEach(m => plan.push([e0, k0, m]));
+      Engines.list.forEach(e => {
+        const k = (state.keys[e.id] || '').trim();
+        if (e.id === e0.id || !k || (needs && !e[needs])) return;
+        plan.push([e, k, state.models[e.id] || e.fallbackModel]);
+      });
+    }
+    const cooled = p => cooling[p[0].id + '|' + p[2]] > Date.now();
+    plan = plan.filter(p => !cooled(p)).concat(plan.filter(cooled)).slice(0, 5);
+    let lastErr = null;
+    for (let i = 0; i < plan.length; i++) {
+      const e = plan[i][0], m = plan[i][2];
+      try {
+        const out = await run(e, plan[i][1], m);
+        const switched = e.id !== e0.id || m !== m0;
+        return { out, via: switched ? (e.id !== e0.id ? e.label + ' · ' : '') + m : '' };
+      } catch (err) {
+        lastErr = err;
+        if (!err || !RETRY_KINDS[err.kind]) throw err;
+        cooling[e.id + '|' + m] = Date.now() + 5 * 60 * 1000;
+      }
+    }
+    throw lastErr;
+  }
+
   async function send(text, opts) {
     text = String(text || '').trim();
     if (!text || busy) return;
@@ -277,14 +316,15 @@
 
     let reply;
     try {
-      const model = await ensureModel();
       const history = state.chat.filter(m => !m.error).slice(-CONTEXT_MESSAGES).map(m => ({ role: m.role, text: m.text }));
-      const out = await engine().chat({ key: key(), model, system: systemPrompt(), messages: history, web: webOn() });
+      const got = await withFallback((e, k, model) => e.chat({ key: k, model, system: systemPrompt(), messages: history,
+        web: state.web !== false && !!e.canSearchWeb }));
+      const out = got.out;
       const raw = typeof out === 'string' ? out : out.text;
       const acts = Actions.parse(raw);
       const mems = takeMemories(acts.text);
       reply = { role: 'bot', text: mems.text || (acts.actions.length ? 'הכנתי. הקש לאישור.' : 'שמרתי.'), saved: mems.saved, actions: acts.actions,
-        sources: (out && out.sources) || [], webFailed: (out && out.webFailed) || '' };
+        sources: (out && out.sources) || [], webFailed: (out && out.webFailed) || '', via: got.via };
     } catch (err) {
       reply = { role: 'bot', text: (err && err.message) || 'משהו השתבש. נסה שוב.', error: true };
     }
@@ -301,7 +341,7 @@
       Voice.speak(reply.text, () => {
         if (!driveOn) return;
         setDrive('idle', pending ? reply.text : undefined);
-        if (!pending && !reply.error && Voice.mode(engine().canTranscribe) === 'browser') listen();
+        if (!pending && !reply.error && canKeepListening()) listen();
       });
     } else if (state.speak && !reply.error) {
       Voice.speak(reply.text);
@@ -431,6 +471,7 @@
     $('setName').value = state.name;
     $('setSpeak').checked = !!state.speak;
     $('setWeb').checked = state.web !== false;
+    $('setFallback').checked = state.fallback !== false;
     document.querySelectorAll('#engineSeg button').forEach(b => b.classList.toggle('is-on', b.dataset.engine === e.id));
     document.querySelectorAll('#calendarSeg button').forEach(b => b.classList.toggle('is-on', b.dataset.calendar === state.calendar));
     $('engineHint').textContent = e.hint;
@@ -522,6 +563,12 @@
     s.textContent = text || ''; s.hidden = !text;
   }
 
+  /* במצב נהיגה נבון חוזר להקשיב לבד אחרי שענה, כל עוד הוא יודע לזהות לבד מתי סיימת לדבר */
+  function canKeepListening() {
+    const mode = Voice.mode(engine().canTranscribe);
+    return mode === 'browser' || (mode === 'record' && Voice.autoStop);
+  }
+
   function listen() {
     if (busy) return;
     if (Voice.listening) { Voice.stop(); return; }
@@ -536,13 +583,13 @@
       async onBlob(blob) {
         setStatus('מתמלל…'); setDrive('thinking');
         try {
-          const model = await ensureModel();
-          const t = await engine().transcribe({ key: key(), model, blob });
+          const t = (await withFallback((e, k, model) => e.transcribe({ key: k, model, blob }), 'canTranscribe')).out;
           setStatus('');
           if (t) send(t); else setDrive('idle');
         } catch (err) { setStatus(err.message); setDrive('idle'); }
       },
       onError(msg) { if (msg) setStatus(msg); setDrive('idle'); },
+      onSilent() { setStatus(''); setDrive('idle'); },
       onEnd() {
         mic.classList.remove('is-live');
         mic.innerHTML = '<svg><use href="#i-mic"/></svg>';
@@ -552,7 +599,7 @@
     if (Voice.listening || mode === 'record') {
       mic.classList.add('is-live');
       mic.innerHTML = '<svg><use href="#i-stop"/></svg>';
-      setStatus(mode === 'record' ? 'מקשיב… הקש שוב כשסיימת' : 'מקשיב…');
+      setStatus(mode === 'record' && !Voice.autoStop ? 'מקשיב… הקש שוב כשסיימת' : 'מקשיב…');
       setDrive('listening');
     }
   }
@@ -563,7 +610,7 @@
     if (!driveOn) return;
     const d = $('drive');
     d.dataset.state = stateName;
-    $('driveLabel').textContent = stateName === 'listening' && Voice.mode(engine().canTranscribe) === 'record' ? 'מקשיב… הקש לסיום' : driveLabels[stateName];
+    $('driveLabel').textContent = stateName === 'listening' && Voice.mode(engine().canTranscribe) === 'record' && !Voice.autoStop ? 'מקשיב… הקש לסיום' : driveLabels[stateName];
     if (text !== undefined) $('driveText').textContent = text;
     else if (stateName === 'idle') $('driveText').textContent = '';
   }
@@ -632,6 +679,7 @@
 
   $('setName').onchange = e => { state.name = e.target.value.trim(); save(); input.placeholder = placeholder(); };
   $('setWeb').onchange = e => { state.web = e.target.checked; save(); };
+  $('setFallback').onchange = e => { state.fallback = e.target.checked; save(); };
   $('setSpeak').onchange = e => { state.speak = e.target.checked; save(); if (state.speak) Voice.unlock(); };
   document.querySelectorAll('#engineSeg button').forEach(b => b.onclick = () => { state.engine = b.dataset.engine; save(); renderSettings(); });
   document.querySelectorAll('#calendarSeg button').forEach(b => b.onclick = () => { state.calendar = b.dataset.calendar; save(); renderSettings(); });

@@ -10,9 +10,16 @@
   let recorder = null;
   let stream = null;
   let active = false;
+  let actx = null;        // נפתח בהקשה הראשונה, ומשמש לזיהוי "סיימת לדבר"
+  let vadTimer = null;
+
+  /* אחרי הקשה אחת של המשתמש אפשר למדוד את עוצמת הקול מהמיקרופון, וכך לעצור את ההקלטה לבד. */
+  function canAutoStop() { return !!(actx && actx.state === 'running'); }
 
   const Voice = {
     get listening() { return active; },
+    /* true כשההקלטה נעצרת לבד בסוף הדיבור (בלי הקשה שנייה) */
+    get autoStop() { return canAutoStop(); },
     mode(engineCanTranscribe) {
       if (SR) return 'browser';
       if (canRecord && engineCanTranscribe) return 'record';
@@ -33,6 +40,11 @@
 
     /* הקראה */
     unlock() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC && !actx) actx = new AC();
+        if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
+      } catch (e) {}
       if (!window.speechSynthesis) return;
       try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
     },
@@ -92,16 +104,53 @@
     const chunks = [];
     recorder = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
     recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    let silent = false;     // לא נשמע דיבור בכלל: לא שולחים הקלטה ריקה לתמלול
+    let watch = null;
     recorder.onstop = () => {
       active = false;
+      if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
+      if (watch) { try { watch.disconnect(); } catch (e) {} }
       stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(chunks, { type: recorder.mimeType || type || 'audio/mp4' });
       recorder = null; stream = null;
-      if (blob.size > 1200) h.onBlob(blob); else h.onError('');
+      if (silent) { if (h.onSilent) h.onSilent(); else h.onError(''); }
+      else if (blob.size > 1200) h.onBlob(blob); else h.onError('');
       h.onEnd();
     };
     recorder.start();
     active = true;
+    if (canAutoStop()) watch = watchForSilence(stream, kind => { silent = kind === 'silent'; Voice.stop(); });
+  }
+
+  /* מודד את עוצמת הקול כל עשירית שנייה. אחרי שנשמע דיבור ואז כשנייה וחצי של שקט – עוצר.
+     אם לא נשמע דיבור בכלל במשך 9 שניות – עוצר ומסמן "שקט". אף הקלטה לא נמשכת יותר מדקה. */
+  function watchForSilence(mediaStream, done) {
+    let src, an;
+    try {
+      src = actx.createMediaStreamSource(mediaStream);
+      an = actx.createAnalyser(); an.fftSize = 1024;
+      src.connect(an);
+    } catch (e) { return null; }
+    const buf = new Uint8Array(an.fftSize);
+    const t0 = Date.now();
+    let noise = 0, samples = 0, voiceMs = 0, lastVoice = 0, heard = false;
+    vadTimer = setInterval(() => {
+      an.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+      const level = Math.sqrt(sum / buf.length);
+      const now = Date.now() - t0;
+      if (now < 350) { noise += level; samples++; return; }        // רעש הרקע (למשל ברכב)
+      const floor = Math.min(samples ? noise / samples : 0.01, 0.05);
+      if (level > Math.max(0.02, floor * 2.8)) {
+        voiceMs += 100; lastVoice = now;
+        if (voiceMs >= 300) heard = true;
+      } else if (!heard) voiceMs = Math.max(0, voiceMs - 50);
+      if (heard && now - lastVoice > 1500) done('spoke');
+      else if (!heard && now > 9000) done('silent');
+      else if (now > 60000) done('spoke');
+    }, 100);
+    return src;
   }
 
   function hebrewVoice() {

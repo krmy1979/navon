@@ -3,12 +3,20 @@
 (function () {
   'use strict';
 
+  const TIMEOUT_MS = 30000;
+
   async function call(url, options) {
     let res;
+    /* מנוע שלא עונה תוך 30 שניות נחשב "לא עונה", כדי שנבון יוכל לעבור למודל אחר במקום להיתקע */
+    const ctl = window.AbortController ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
     try {
-      res = await fetch(url, options);
+      res = await fetch(url, ctl ? Object.assign({}, options, { signal: ctl.signal }) : options);
     } catch (e) {
+      if (e && e.name === 'AbortError') throw new EngineError('timeout', 'המנוע לא ענה בזמן. נסה שוב בעוד רגע.');
       throw new EngineError('network', 'אין חיבור לאינטרנט, או שהשרת לא זמין כרגע.');
+    } finally {
+      if (timer) clearTimeout(timer);
     }
     let data = null;
     try { data = await res.json(); } catch (e) { /* גוף ריק */ }
@@ -204,5 +212,22 @@
     });
   }
 
-  window.NavonEngines = { list: [gemini, groq, openrouter], byId: { gemini, groq, openrouter }, EngineError };
+  /* מודלים חלופיים באותו מנוע, למקרה שהמודל הרגיל לא עונה (מכסה שנגמרה, עומס, מודל שהוסר) */
+  function alternates(engine, models, current) {
+    models = models || [];
+    let pool = [];
+    if (engine.id === 'gemini') {
+      pool = byVersionDesc(models.filter(n => /flash/.test(n) && !/(preview|exp|thinking)/.test(n)))
+        .concat(['gemini-flash-latest', 'gemini-flash-lite-latest']);
+    } else if (engine.id === 'groq') {
+      pool = models.filter(n => /(70b|120b|versatile|instant)/.test(n)).concat([engine.fallbackModel]);
+    } else {
+      pool = [engine.fallbackModel];
+    }
+    const out = [];
+    pool.forEach(n => { if (n && n !== current && out.indexOf(n) < 0) out.push(n); });
+    return out.slice(0, 3);
+  }
+
+  window.NavonEngines = { list: [gemini, groq, openrouter], byId: { gemini, groq, openrouter }, EngineError, alternates };
 })();
