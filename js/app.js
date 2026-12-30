@@ -625,6 +625,7 @@
   async function openDrive() {
     if (!key()) { openSheet('settings'); return; }
     driveOn = true;
+    Voice.hold(true);
     $('drive').hidden = false;
     showDriveAction(null);
     setDrive('idle', '');
@@ -633,7 +634,7 @@
   }
   function closeDrive() {
     driveOn = false;
-    Voice.stop(); Voice.hush();
+    Voice.stop(); Voice.hush(); Voice.hold(false);
     $('drive').hidden = true;
     render();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
@@ -657,6 +658,7 @@
   });
   $('btnSend').onclick = () => { Voice.unlock(); send(input.value); };
   $('btnMic').onclick = listen;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) Voice.rest(); });
   $('btnMenu').onclick = () => openSheet('memory');
   $('btnCloseSheet').onclick = closeSheet;
   $('scrim').onclick = closeSheet;

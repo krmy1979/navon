@@ -12,6 +12,14 @@
   let active = false;
   let actx = null;        // נפתח בהקשה הראשונה, ומשמש לזיהוי "סיימת לדבר"
   let vadTimer = null;
+  let keepMic = false;    // במצב נהיגה המיקרופון נשאר פתוח בין משפט למשפט, כדי שהאייפון לא יבקש אישור בכל פעם
+  let held = null;
+
+  function micLive(s) { return !!(s && s.getAudioTracks().some(t => t.readyState === 'live')); }
+  function releaseMic() {
+    if (held) { try { held.getTracks().forEach(t => t.stop()); } catch (e) {} }
+    held = null;
+  }
 
   /* אחרי הקשה אחת של המשתמש אפשר למדוד את עוצמת הקול מהמיקרופון, וכך לעצור את ההקלטה לבד. */
   function canAutoStop() { return !!(actx && actx.state === 'running'); }
@@ -20,6 +28,9 @@
     get listening() { return active; },
     /* true כשההקלטה נעצרת לבד בסוף הדיבור (בלי הקשה שנייה) */
     get autoStop() { return canAutoStop(); },
+    /* hold(true): משאיר את המיקרופון פתוח לכל השיחה (אישור אחד בלבד). hold(false): משחרר אותו. */
+    hold(on) { keepMic = !!on; if (!keepMic && !active) releaseMic(); },
+    rest() { if (!active) releaseMic(); },
     mode(engineCanTranscribe) {
       if (SR) return 'browser';
       if (canRecord && engineCanTranscribe) return 'record';
@@ -96,9 +107,15 @@
 
   async function startRecord(h) {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = micLive(held) ? held : await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
       h.onError('אין הרשאה למיקרופון. אשר אותה בהגדרות האייפון.'); h.onEnd(); return;
+    }
+    if (keepMic) held = stream; else if (held && held !== stream) releaseMic();
+    stream.getAudioTracks().forEach(t => { t.enabled = true; });
+    /* אם מדידת הקול נרדמה (קורה באייפון), מנסים להעיר אותה לרגע קצר לפני שמוותרים על עצירה אוטומטית */
+    if (actx && actx.state !== 'running') {
+      try { await Promise.race([actx.resume(), new Promise(r => setTimeout(r, 400))]); } catch (e) {}
     }
     const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t));
     const chunks = [];
@@ -110,7 +127,8 @@
       active = false;
       if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
       if (watch) { try { watch.disconnect(); } catch (e) {} }
-      stream.getTracks().forEach(t => t.stop());
+      if (keepMic && held === stream) stream.getAudioTracks().forEach(t => { t.enabled = false; });
+      else { stream.getTracks().forEach(t => t.stop()); if (held === stream) held = null; }
       const blob = new Blob(chunks, { type: recorder.mimeType || type || 'audio/mp4' });
       recorder = null; stream = null;
       if (silent) { if (h.onSilent) h.onSilent(); else h.onError(''); }
