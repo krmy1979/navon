@@ -574,6 +574,7 @@
     if (Voice.listening) { Voice.stop(); return; }
     if (!key()) { openSheet('settings'); return; }
     Voice.hush(); Voice.unlock();
+    Voice.patience = driveOn ? 20000 : 9000;     // בנהיגה מחכים יותר לפני שמוותרים
     showDriveAction(null);
     const mode = Voice.mode(engine().canTranscribe);
     const mic = $('btnMic');
@@ -630,6 +631,7 @@
     showDriveAction(null);
     setDrive('idle', '');
     Voice.unlock();
+    listen();       // הכניסה למצב נהיגה היא כבר ההקשה: מתחילים להקשיב מיד, בלי הקשה נוספת
     try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
   }
   function closeDrive() {

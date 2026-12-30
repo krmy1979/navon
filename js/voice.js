@@ -14,6 +14,7 @@
   let vadTimer = null;
   let keepMic = false;    // במצב נהיגה המיקרופון נשאר פתוח בין משפט למשפט, כדי שהאייפון לא יבקש אישור בכל פעם
   let held = null;
+  let patience = 9000;    // כמה זמן מחכים לתחילת דיבור לפני שמפסיקים להקשיב
 
   function micLive(s) { return !!(s && s.getAudioTracks().some(t => t.readyState === 'live')); }
   function releaseMic() {
@@ -31,6 +32,7 @@
     /* hold(true): משאיר את המיקרופון פתוח לכל השיחה (אישור אחד בלבד). hold(false): משחרר אותו. */
     hold(on) { keepMic = !!on; if (!keepMic && !active) releaseMic(); },
     rest() { if (!active) releaseMic(); },
+    set patience(ms) { patience = Math.max(3000, Math.min(60000, ms | 0)); },
     mode(engineCanTranscribe) {
       if (SR) return 'browser';
       if (canRecord && engineCanTranscribe) return 'record';
@@ -141,7 +143,7 @@
   }
 
   /* מודד את עוצמת הקול כל עשירית שנייה. אחרי שנשמע דיבור ואז כשנייה וחצי של שקט – עוצר.
-     אם לא נשמע דיבור בכלל במשך 9 שניות – עוצר ומסמן "שקט". אף הקלטה לא נמשכת יותר מדקה. */
+     אם לא נשמע דיבור בכלל במשך זמן ההמתנה (patience) – עוצר ומסמן "שקט". אף הקלטה לא נמשכת יותר מדקה. */
   function watchForSilence(mediaStream, done) {
     let src, an;
     try {
@@ -165,7 +167,7 @@
         if (voiceMs >= 300) heard = true;
       } else if (!heard) voiceMs = Math.max(0, voiceMs - 50);
       if (heard && now - lastVoice > 1500) done('spoke');
-      else if (!heard && now > 9000) done('silent');
+      else if (!heard && now > patience) done('silent');
       else if (now > 60000) done('spoke');
     }, 100);
     return src;
