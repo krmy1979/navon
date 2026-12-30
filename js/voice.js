@@ -14,6 +14,7 @@
   let vadTimer = null;
   let keepMic = false;    // במצב נהיגה המיקרופון נשאר פתוח בין משפט למשפט, כדי שהאייפון לא יבקש אישור בכל פעם
   let held = null;
+  let dropNext = false;   // ההקלטה הנוכחית בוטלה (למשל המשתמש הקיש על כפתור) ולא תישלח
   let patience = 9000;    // כמה זמן מחכים לתחילת דיבור לפני שמפסיקים להקשיב
 
   function micLive(s) { return !!(s && s.getAudioTracks().some(t => t.readyState === 'live')); }
@@ -30,6 +31,8 @@
     /* true כשההקלטה נעצרת לבד בסוף הדיבור (בלי הקשה שנייה) */
     get autoStop() { return canAutoStop(); },
     /* hold(true): משאיר את המיקרופון פתוח לכל השיחה (אישור אחד בלבד). hold(false): משחרר אותו. */
+    /* עוצר להקשיב וזורק את מה שהוקלט, בלי לשלוח אותו */
+    cancel() { if (active) { dropNext = true; this.stop(); } },
     hold(on) { keepMic = !!on; if (!keepMic && !active) releaseMic(); },
     rest() { if (!active) releaseMic(); },
     set patience(ms) { patience = Math.max(3000, Math.min(60000, ms | 0)); },
@@ -133,10 +136,13 @@
       else { stream.getTracks().forEach(t => t.stop()); if (held === stream) held = null; }
       const blob = new Blob(chunks, { type: recorder.mimeType || type || 'audio/mp4' });
       recorder = null; stream = null;
-      if (silent) { if (h.onSilent) h.onSilent(); else h.onError(''); }
+      const dropped = dropNext; dropNext = false;
+      if (dropped) h.onError('');
+      else if (silent) { if (h.onSilent) h.onSilent(); else h.onError(''); }
       else if (blob.size > 1200) h.onBlob(blob); else h.onError('');
       h.onEnd();
     };
+    dropNext = false;
     recorder.start();
     active = true;
     if (canAutoStop()) watch = watchForSilence(stream, kind => { silent = kind === 'silent'; Voice.stop(); });

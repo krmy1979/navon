@@ -205,8 +205,8 @@
     card.appendChild(b);
     return card;
   }
-  function runAction(a, card, btn, d) {
-    Actions.run(a, state.calendar);
+  function runAction(a, card, btn, d, byVoice) {
+    Actions.run(a, state.calendar, byVoice);
     a.done = true; save();
     if (card) { card.classList.add('is-done'); btn.textContent = d.cta + ' שוב'; }
   }
@@ -338,10 +338,13 @@
     if (driveOn) {
       setDrive('speaking', reply.text);
       showDriveAction(pending);
-      Voice.speak(reply.text, () => {
+      /* פעולה שמחכה לאישור: במצב נהיגה אפשר לאשר בקול ("כן") במקום להקיש */
+      const askAloud = pending && canKeepListening();
+      awaiting = askAloud ? pending : null;
+      Voice.speak(askAloud ? spokenAsk(reply.text) : reply.text, () => {
         if (!driveOn) return;
         setDrive('idle', pending ? reply.text : undefined);
-        if (!pending && !reply.error && canKeepListening()) listen();
+        if (!reply.error && (askAloud || !pending) && canKeepListening()) listen();
       });
     } else if (state.speak && !reply.error) {
       Voice.speak(reply.text);
@@ -563,6 +566,34 @@
     s.textContent = text || ''; s.hidden = !text;
   }
 
+  /* אישור בקול לפעולה שמחכה (חיוג, הודעה, יומן). "כן" מבצע, "לא" מבטל, כל דבר אחר הוא בקשה חדשה. */
+  let awaiting = null;
+  const YES = /^(כן|אשר|מאשר|תאשר|בטח|יאללה|קדימה|חייג|תחייג|תתקשר|התקשר|שלח|תשלח|אוקיי|אוקי|בסדר|לך על זה)(?![א-ת])/;
+  const NO = /^(לא|בטל|תבטל|ביטול|עזוב|עצור|חכה)(?![א-ת])/;
+  function spokenAsk(text) {
+    return String(text).replace(/,?\s*הקש לאישור\.?/g, '.').trim() + ' לאשר? אמור כן או לא.';
+  }
+  function heard(text) {
+    const a = awaiting;
+    awaiting = null;
+    const said = String(text || '').trim().replace(/^[\s"'.,!]+/, '');
+    if (a && driveOn && said.length <= 30) {
+      if (YES.test(said)) {
+        showDriveAction(null); Voice.hush();
+        setDrive('idle', 'מבצע: ' + Actions.describe(a).title);
+        runAction(a, null, null, null, true);
+        return;
+      }
+      if (NO.test(said)) {
+        showDriveAction(null);
+        setDrive('speaking', 'ביטלתי.');
+        Voice.speak('ביטלתי.', () => { if (driveOn) { setDrive('idle', ''); if (canKeepListening()) listen(); } });
+        return;
+      }
+    }
+    send(text);
+  }
+
   /* במצב נהיגה נבון חוזר להקשיב לבד אחרי שענה, כל עוד הוא יודע לזהות לבד מתי סיימת לדבר */
   function canKeepListening() {
     const mode = Voice.mode(engine().canTranscribe);
@@ -575,18 +606,18 @@
     if (!key()) { openSheet('settings'); return; }
     Voice.hush(); Voice.unlock();
     Voice.patience = driveOn ? 20000 : 9000;     // בנהיגה מחכים יותר לפני שמוותרים
-    showDriveAction(null);
+    if (!awaiting) showDriveAction(null);
     const mode = Voice.mode(engine().canTranscribe);
     const mic = $('btnMic');
     Voice.start(mode, {
       onPartial(t) { input.value = t; fit(); setDrive('listening', t); },
-      onFinal(t) { send(t); },
+      onFinal(t) { heard(t); },
       async onBlob(blob) {
         setStatus('מתמלל…'); setDrive('thinking');
         try {
           const t = (await withFallback((e, k, model) => e.transcribe({ key: k, model, blob }), 'canTranscribe')).out;
           setStatus('');
-          if (t) send(t); else setDrive('idle');
+          if (t) heard(t); else setDrive('idle');
         } catch (err) { setStatus(err.message); setDrive('idle'); }
       },
       onError(msg) { if (msg) setStatus(msg); setDrive('idle'); },
@@ -611,7 +642,8 @@
     if (!driveOn) return;
     const d = $('drive');
     d.dataset.state = stateName;
-    $('driveLabel').textContent = stateName === 'listening' && Voice.mode(engine().canTranscribe) === 'record' && !Voice.autoStop ? 'מקשיב… הקש לסיום' : driveLabels[stateName];
+    $('driveLabel').textContent = stateName === 'listening' && awaiting ? 'אמור "כן" או "לא"'
+      : stateName === 'listening' && Voice.mode(engine().canTranscribe) === 'record' && !Voice.autoStop ? 'מקשיב… הקש לסיום' : driveLabels[stateName];
     if (text !== undefined) $('driveText').textContent = text;
     else if (stateName === 'idle') $('driveText').textContent = '';
   }
@@ -621,7 +653,7 @@
     const d = Actions.describe(a);
     b.textContent = d.cta + (a.type === 'call' ? ' אל ' + (a.name || a.number) : '');
     b.hidden = false;
-    b.onclick = () => { Voice.hush(); runAction(a); b.hidden = true; setDrive('idle'); };
+    b.onclick = () => { awaiting = null; Voice.cancel(); Voice.hush(); runAction(a); b.hidden = true; setDrive('idle'); };
   }
   async function openDrive() {
     if (!key()) { openSheet('settings'); return; }
@@ -635,8 +667,8 @@
     try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
   }
   function closeDrive() {
-    driveOn = false;
-    Voice.stop(); Voice.hush(); Voice.hold(false);
+    driveOn = false; awaiting = null;
+    Voice.cancel(); Voice.stop(); Voice.hush(); Voice.hold(false);
     $('drive').hidden = true;
     render();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }

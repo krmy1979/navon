@@ -115,14 +115,15 @@
       '&dates=' + stamp(start) + '/' + stamp(end) + (a.location ? '&location=' + e(a.location) : '');
   }
 
-  /* מבצע את הפעולה. נקרא רק מתוך הקשה של המשתמש. */
-  function run(a, calendar) {
+  /* מבצע את הפעולה. נקרא רק אחרי אישור של המשתמש: הקשה, או "כן" בקול במצב נהיגה (byVoice).
+     באישור קולי אין הקשה, והדפדפן חוסם פתיחת חלון חדש, לכן עוברים לקישור באותו חלון. */
+  function run(a, calendar, byVoice) {
     const url = link(a, calendar);
     if ((a.type === 'reminder' || a.type === 'event') && calendar !== 'google') {
       const el = document.createElement('a');
       el.href = url; el.download = 'navon.ics';
       document.body.appendChild(el); el.click(); el.remove();
-    } else if (/^https:/.test(url)) {
+    } else if (/^https:/.test(url) && !byVoice) {
       window.open(url, '_blank', 'noopener');
     } else {
       window.location.href = url;
